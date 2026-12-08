@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Анкета для планировщика отчётности</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #f3f6f8; color: #20303a; font: 16px/1.5 Arial, sans-serif; }
+    main { max-width: 820px; margin: 32px auto; padding: 0 18px 40px; }
+    h1 { font-size: 28px; line-height: 1.2; }
+    .intro, fieldset, .finish { background: white; border: 1px solid #dce5e9; border-radius: 12px; padding: 20px; margin: 18px 0; }
+    fieldset { min-width: 0; }
+    legend { font-weight: bold; padding: 0 5px; }
+    label.option { display: block; padding: 7px 0; cursor: pointer; }
+    input { margin-right: 8px; }
+    .comment-label { display: block; margin-top: 12px; font-weight: bold; }
+    textarea { width: 100%; min-height: 70px; margin-top: 6px; padding: 10px; border: 1px solid #aebfc8; border-radius: 6px; font: inherit; resize: vertical; }
+    button { border: 0; border-radius: 7px; padding: 13px 20px; background: #176b73; color: white; font: inherit; font-weight: bold; cursor: pointer; }
+    button:hover { background: #10555c; }
+    .hint { color: #52656f; }
+    #status { font-weight: bold; }
+    #result { min-height: 160px; }
+    [hidden] { display: none; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Анкета для планировщика отчётности</h1>
+  <div class="intro">
+    <p>Помогите определить, как должен работать планировщик субсидий. Выберите по одному варианту в каждом вопросе. В комментарии можно уточнить ответ или предложить свой вариант.</p>
+    <p class="hint">Ответы сохраняются в этом браузере на этом устройстве. После заполнения нажмите кнопку внизу и вставьте скопированный текст в чат.</p>
+    <p id="storage-status" role="status"></p>
+  </div>
+  <form id="form">
+    <div id="questions"></div>
+    <div class="finish">
+      <button type="submit">Я ответил на всё</button>
+      <p id="status" role="status" aria-live="polite"></p>
+      <div id="fallback" hidden>
+        <label for="result">Если текст не скопировался, скопируйте его вручную:</label>
+        <textarea id="result" readonly></textarea>
+      </div>
+    </div>
+  </form>
+</main>
+<script>
+  const questions = [
+    { title: 'Что должна обозначать одна запись в планировщике?', options: ['Один отчёт конкретного получателя за конкретный период (советую)', 'Одна субсидия без разделения по получателям и периодам', 'Другое — поясню в комментарии'] },
+    { title: 'Как задаются сроки проверки, подготовки решения и направления уведомления?', options: ['Вручную для каждого отчёта (советую для первого варианта)', 'Рассчитываются автоматически по правилам для каждой субсидии', 'Нужны и ручной ввод, и автоматический расчёт'] },
+    { title: 'Если сроки рассчитываются, от каких дат и сколько дней нужно отсчитывать?', options: ['Правила различаются; опишу примеры в комментарии (советую, если нужен расчёт)', 'Для всех отчётов правила одинаковые; укажу их в комментарии', 'Автоматический расчёт сроков не нужен'] },
+    { title: 'Как поступать, если крайняя дата выпадает на нерабочий день?', options: ['Переносить на следующий рабочий день (советую, если это соответствует вашим правилам)', 'Переносить на предыдущий рабочий день', 'Не переносить', 'Правила зависят от срока или субсидии — поясню'] },
+    { title: 'Как учитывать праздничные дни и переносы выходных без сервера?', options: ['Добавлять и изменять нерабочие и рабочие дни вручную в календаре (советую)', 'Считать нерабочими только субботу и воскресенье', 'Другой вариант — поясню'] },
+    { title: 'Как хранить форму отчёта и перечень документов?', options: ['Как текст и названия документов, без загрузки файлов (советую)', 'Прикреплять сами файлы к записи', 'Нужны текст и прикрепление файлов'] },
+    { title: 'Какие действия нужны с отчётами?', options: ['Добавлять, редактировать, отмечать выполнение и искать записи (советую)', 'Только добавлять и просматривать записи', 'Нужны дополнительные действия — перечислю в комментарии'] },
+    { title: 'Как показывать приближающиеся и просроченные сроки?', options: ['Выделять цветом на странице и показывать список ближайших сроков (советую)', 'Только показывать даты без выделения', 'Нужны уведомления браузера — поясню, когда именно'] },
+    { title: 'Нужны ли перенос и резервная копия данных?', options: ['Да, выгрузка в файл и восстановление из файла (советую)', 'Нет, достаточно хранения в одном браузере', 'Нужен другой формат обмена — поясню'] }
+  ];
+  const key = 'anketa-planirovshchik-otchetnosti-v1';
+  const form = document.getElementById('form');
+  const container = document.getElementById('questions');
+  const storageStatus = document.getElementById('storage-status');
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(key) || '{}') || {}; }
+  catch (error) { storageStatus.textContent = 'Не удалось прочитать сохранённые ответы. Проверьте доступ браузера к локальному хранилищу.'; }
+  questions.forEach((question, index) => {
+    const fieldset = document.createElement('fieldset');
+    const legend = document.createElement('legend');
+    legend.textContent = (index + 1) + '. ' + question.title;
+    fieldset.appendChild(legend);
+    question.options.forEach((option, optionIndex) => {
+      const label = document.createElement('label');
+      label.className = 'option';
+      const input = document.createElement('input');
+      input.type = 'radio'; input.name = 'q' + index; input.value = option; input.required = true;
+      input.checked = saved['q' + index] === option;
+      label.append(input, document.createTextNode(option));
+      fieldset.appendChild(label);
+    });
+    const label = document.createElement('label');
+    label.className = 'comment-label'; label.htmlFor = 'comment' + index; label.textContent = 'Комментарий (необязательно)';
+    const comment = document.createElement('textarea');
+    comment.id = 'comment' + index; comment.name = 'comment' + index; comment.value = saved[comment.name] || '';
+    fieldset.append(label, comment); container.appendChild(fieldset);
+  });
+  function save() {
+    const answers = {};
+    new FormData(form).forEach((value, name) => { answers[name] = value; });
+    try { localStorage.setItem(key, JSON.stringify(answers)); storageStatus.textContent = 'Ответы сохранены в этом браузере.'; }
+    catch (error) { storageStatus.textContent = 'Не удалось сохранить ответы в браузере. Скопируйте их до закрытия страницы.'; }
+  }
+  form.addEventListener('input', save);
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    save();
+    const data = new FormData(form);
+    const output = questions.map((question, index) => {
+      const comment = String(data.get('comment' + index) || '').trim();
+      return (index + 1) + '. ' + question.title + '\nОтвет: ' + data.get('q' + index) + (comment ? '\nКомментарий: ' + comment : '');
+    }).join('\n\n');
+    const status = document.getElementById('status');
+    const fallback = document.getElementById('fallback');
+    const result = document.getElementById('result');
+    result.value = output;
+    try {
+      if (!navigator.clipboard || !navigator.clipboard.writeText) throw new Error('Буфер обмена недоступен');
+      await navigator.clipboard.writeText(output);
+      status.textContent = 'Ответы скопированы. Теперь вставьте их в чат.';
+      fallback.hidden = true;
+    } catch (error) {
+      fallback.hidden = false; result.focus(); result.select();
+      status.textContent = 'Автоматически скопировать не получилось. Скопируйте выделенный текст вручную и вставьте в чат.';
+    }
+  });
+</script>
+</body>
+</html>

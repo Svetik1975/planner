@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Планировщик отчётности</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="script.js" defer></script>
+</head>
+<body>
+  <main>
+    <h1>Планировщик отчётности</h1>
+    <section aria-labelledby="backup-title">
+      <h2 id="backup-title">Резервная копия</h2>
+      <p>Данные хранятся в этом браузере на этом устройстве и могут исчезнуть при очистке хранилища. Регулярно сохраняйте резервную копию.</p>
+      <button id="backup-save" type="button">Сохранить резервную копию</button>
+      <label>Восстановить из файла <input id="backup-file" type="file" accept=".json,application/json"></label>
+      <p id="backup-message" role="status" aria-live="polite"></p>
+    </section>
+    <section id="rollover-panel" hidden aria-labelledby="rollover-title">
+      <h2 id="rollover-title">Новый рабочий год</h2>
+      <p id="rollover-description"></p>
+      <button id="rollover" type="button">Создать список нового года</button>
+    </section>
+    <section aria-labelledby="upcoming-title">
+      <h2 id="upcoming-title">Просроченные и ближайшие сроки</h2>
+      <p>Показаны просроченные сроки и сроки на ближайшие семь дней, включая сегодня.</p>
+      <ul id="upcoming"></ul>
+    </section>
+    <section aria-labelledby="records-title">
+      <h2 id="records-title">Субсидии — <span id="year"></span> год</h2>
+      <button id="new-record" type="button">Добавить субсидию</button>
+      <label class="search-label">Поиск по субсидии, форме и документам <input id="search" type="search"></label>
+      <div class="table-wrap"><table><thead><tr><th>Наименование</th><th>Форма отчёта</th><th>Сроков</th><th>Ближайший невыполненный срок</th><th>Действия</th></tr></thead><tbody id="records"></tbody></table></div>
+      <p id="record-message" role="status" aria-live="polite"></p>
+      <div id="details" hidden></div>
+      <form id="record-form" hidden novalidate>
+        <h3 id="form-title">Субсидия</h3>
+        <label>Наименование субсидии * <input id="record-name" required></label>
+        <label>Форма отчёта <input id="record-form-name"></label>
+        <label>Необходимые документы <textarea id="record-documents"></textarea></label>
+        <label>Ссылка или реквизиты НПА <textarea id="record-law"></textarea></label>
+        <h4>Сроки представления</h4>
+        <div id="deadline-list"></div>
+        <button type="button" id="add-deadline">Добавить срок представления</button>
+        <p id="preview" aria-live="polite"></p>
+        <button type="submit">Сохранить запись</button>
+        <button type="button" id="cancel-record">Отмена</button>
+      </form>
+    </section>
+    <section aria-labelledby="calendar-title">
+      <h2 id="calendar-title">Исключения календаря</h2>
+      <p>По умолчанию рабочие дни — с понедельника по пятницу. Праздники и переносы нужно добавить самостоятельно: автоматически они не загружаются.</p>
+      <form id="exception-form">
+        <label>Дата <input id="exception-date" type="date" required></label>
+        <label>День <select id="exception-type"><option value="false">Нерабочий</option><option value="true">Рабочий</option></select></label>
+        <button type="submit">Сохранить</button>
+        <button type="button" id="cancel-edit">Отменить изменение</button>
+      </form>
+      <p id="message" role="status" aria-live="polite"></p>
+      <ul id="exceptions"></ul>
+    </section>
+  </main>
+</body>
+</html>

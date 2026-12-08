@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Уточнение планировщика отчётности</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f6f8;color:#20303a;font:16px/1.5 Arial,sans-serif}main{max-width:820px;margin:32px auto;padding:0 18px 40px}h1{font-size:28px;line-height:1.2}.intro,fieldset,.finish{background:#fff;border:1px solid #dce5e9;border-radius:12px;padding:20px;margin:18px 0}fieldset{min-width:0}legend{font-weight:bold;padding:0 5px}.option{display:block;padding:7px 0;cursor:pointer}input{margin-right:8px}.comment{display:block;margin-top:12px;font-weight:bold}textarea{width:100%;min-height:70px;margin-top:6px;padding:10px;border:1px solid #aebfc8;border-radius:6px;font:inherit}button{border:0;border-radius:7px;padding:13px 20px;background:#176b73;color:#fff;font:inherit;font-weight:bold;cursor:pointer}button:hover{background:#10555c}.hint{color:#52656f}#status{font-weight:bold}#result{min-height:180px}[hidden]{display:none}
+</style>
+</head>
+<body><main>
+<h1>Уточнение планировщика отчётности</h1>
+<div class="intro"><p>Спасибо за первые ответы! В этой анкете уточняются действия пользователя, расчёт сроков и внешний вид. Выберите один ответ на каждый вопрос. В комментарии можно уточнить или предложить свой вариант.</p><p class="hint">Ответы сохраняются в этом браузере на этом устройстве. В конце нажмите кнопку и вставьте полученный текст в чат.</p><p id="storage-status" role="status"></p></div>
+<form id="form"><div id="questions"></div><div class="finish"><button type="submit">Я ответил на всё</button><p id="status" role="status" aria-live="polite"></p><div id="fallback" hidden><label for="result">Если текст не скопировался, скопируйте его вручную:</label><textarea id="result" readonly></textarea></div></div></form>
+</main>
+<script>
+const questions = [
+  {title:'Как организовать отчёты по годам?', options:['Один общий список с выбором года; данные разных лет сохраняются (советую)','Только текущий год, прежние годы не нужны','Другое — поясню']},
+  {title:'Сколько сроков сдачи может быть у одной субсидии в течение года?', options:['Один срок за год (советую для первого варианта)','Несколько сроков; каждый срок — отдельная запись с той же субсидией','Сроки бывают разными — опишу примеры']},
+  {title:'Как добавлять субсидии в новый год?', options:['Создавать записи вручную, при необходимости копировать запись из другого года (советую)','Только создавать заново вручную','Автоматически переносить все записи и правила из предыдущего года']},
+  {title:'Как задавать исходную дату для расчёта срока сдачи?', options:['Выбирать: от начала выбранного года или от указанной даты (советую)','Всегда от начала выбранного года','Нужны другие исходные даты — поясню']},
+  {title:'Какие правила расчёта могут быть у каждого этапа: сдачи, проверки, решения и уведомления?', options:['Для каждого этапа задавать число и вид дней: рабочие или календарные (советую)','Для всех этапов считать только рабочие дни','Правила сложнее — приведу примеры']},
+  {title:'Как считать дни от исходной даты?', options:['Начинать со следующего дня; например, 1 календарный день после 1 января — 2 января (советую)','Включать исходную дату в отсчёт','Правило зависит от субсидии или этапа — поясню']},
+  {title:'От какой даты считать срок направления уведомления?', options:['От крайней даты подготовки решения (советую для первого варианта)','От фактической даты подготовки решения','По разным правилам — опишу примеры']},
+  {title:'Какая дата служит основой для следующего срока, если предыдущая дата выпала на выходной?', options:['Уже перенесённая крайняя дата предыдущего этапа (советую)','Первоначальная дата до переноса','Зависит от этапа или субсидии — поясню']},
+  {title:'Нужны ли сроки с фиксированной датой, например 15 февраля, вместо расчёта по числу дней?', options:['Да, для каждого этапа можно выбрать фиксированную дату или расчёт (советую)','Нет, все сроки задаются расчётом','Другое — поясню']},
+  {title:'Что делать с праздниками, если учитывать только субботу и воскресенье?', options:['Пока считать праздники обычными днями и явно указать это на странице (советую для первого варианта)','Нужна возможность вручную отмечать праздники и рабочие выходные','Другое — поясню']},
+  {title:'Что означает отметка о выполнении?', options:['Отдельная отметка для каждого этапа: отчёт получен, проверка завершена, решение подготовлено, уведомление направлено (советую)','Одна отметка для всей субсидии','Нужны дополнительные статусы или даты — поясню']},
+  {title:'Нужно ли сохранять фактические даты выполнения этапов?', options:['Да, необязательная дата для каждого этапа (советую)','Нет, достаточно отметок о выполнении','Да, даты обязательны — поясню']},
+  {title:'Как показывать приближающиеся и просроченные сроки?', options:['Показывать невыполненные сроки на ближайшие 7 календарных дней и все просроченные (советую)','Показывать ближайшие 30 календарных дней и все просроченные','Другой период или порядок — поясню']},
+  {title:'Что должно происходить при восстановлении данных из резервного файла?', options:['После предупреждения и подтверждения заменить текущие данные данными из файла (советую)','Добавить данные из файла к текущим','Нужны оба варианта']},
+  {title:'Как исправлять лишние или устаревшие записи?', options:['Разрешить удаление только после отдельного подтверждения (советую)','Вместо удаления скрывать записи в архиве','Не предусматривать удаление и архив']},
+  {title:'Какой вид основной страницы вам ближе?', options:['Светлая строгая таблица для работы с большим списком (советую)','Карточки для каждой субсидии','Таблица и карточки с переключением','Другой вариант — опишу']},
+  {title:'Какое оформление вам ближе?', options:['Спокойные светлые цвета: белый, серый и синий (советую)','Тёплые светлые цвета: бежевый и зелёный','Тёмное оформление','Другие цвета — укажу']},
+  {title:'На каких устройствах планируется работать?', options:['Главным образом на компьютере, но страницу удобно открыть и на телефоне (советую)','Только на компьютере','Одинаково часто на компьютере и телефоне']},
+  {title:'Что ещё обязательно должно войти в первый вариант?', options:['Пока достаточно перечисленного в анкетах (советую)','Есть обязательные функции — опишу в комментарии','Нужно исключить некоторые функции — опишу в комментарии']}
+];
+const key='anketa-planirovshchik-utochnenie-v1', form=document.getElementById('form'), container=document.getElementById('questions'), storageStatus=document.getElementById('storage-status');
+let saved={};
+try{saved=JSON.parse(localStorage.getItem(key)||'{}')||{}}catch(error){storageStatus.textContent='Не удалось прочитать сохранённые ответы. Проверьте доступ браузера к локальному хранилищу.'}
+questions.forEach((question,index)=>{const fieldset=document.createElement('fieldset'),legend=document.createElement('legend');legend.textContent=(index+1)+'. '+question.title;fieldset.appendChild(legend);question.options.forEach(option=>{const label=document.createElement('label'),input=document.createElement('input');label.className='option';input.type='radio';input.name='q'+index;input.value=option;input.required=true;input.checked=saved[input.name]===option;label.append(input,document.createTextNode(option));fieldset.appendChild(label)});const label=document.createElement('label'),comment=document.createElement('textarea');label.className='comment';label.htmlFor='comment'+index;label.textContent='Комментарий (необязательно)';comment.id='comment'+index;comment.name=comment.id;comment.value=saved[comment.name]||'';fieldset.append(label,comment);container.appendChild(fieldset)});
+function save(){const answers={};new FormData(form).forEach((value,name)=>answers[name]=value);try{localStorage.setItem(key,JSON.stringify(answers));storageStatus.textContent='Ответы сохранены в этом браузере.'}catch(error){storageStatus.textContent='Не удалось сохранить ответы. Скопируйте их до закрытия страницы.'}}
+form.addEventListener('input',save);
+form.addEventListener('submit',async event=>{event.preventDefault();save();const data=new FormData(form),output=questions.map((question,index)=>{const comment=String(data.get('comment'+index)||'').trim();return(index+1)+'. '+question.title+'\nОтвет: '+data.get('q'+index)+(comment?'\nКомментарий: '+comment:'')}).join('\n\n'),status=document.getElementById('status'),fallback=document.getElementById('fallback'),result=document.getElementById('result');result.value=output;try{if(!navigator.clipboard||!navigator.clipboard.writeText)throw new Error('Буфер недоступен');await navigator.clipboard.writeText(output);status.textContent='Ответы скопированы. Теперь вставьте их в чат.';fallback.hidden=true}catch(error){fallback.hidden=false;result.focus();result.select();status.textContent='Автоматически скопировать не получилось. Скопируйте выделенный текст вручную и вставьте в чат.'}});
+</script></body></html>
