@@ -338,6 +338,7 @@
   let recordIndex = null;
   let original = null;
   let detailsIndex = null;
+  let detailChecks = [];
   let proposals = [];
   let documentRequest = 0;
   function button(text, action) {
@@ -376,6 +377,7 @@
   }
   function renderDetails() {
     details.replaceChildren();
+    detailChecks = [];
     const record = detailsIndex === null ? null : state.records[detailsIndex];
     if (!record) { details.hidden = true; return; }
     details.hidden = false;
@@ -400,10 +402,15 @@
             const completed = d.dates.map((_, i) => i === stageIndex ? check.checked : Boolean(d.completed && d.completed[i]));
             return {...d, completed};
           })});
-          if (!writeState({...state, records})) check.checked = !check.checked;
+          if (writeState({...state, records})) {
+            const current = detailChecks[deadlineIndex] && detailChecks[deadlineIndex][stageIndex];
+            if (current) current.focus();
+          } else check.checked = !check.checked;
         });
         const text = doc.createElement('span'); text.textContent = `${STAGES[stageIndex]} — ${dateLabel(date)} (выполнено)`;
         label.append(check, text); group.append(label);
+        if (!detailChecks[deadlineIndex]) detailChecks[deadlineIndex] = [];
+        detailChecks[deadlineIndex][stageIndex] = check;
       });
       details.append(group);
     });
@@ -421,7 +428,7 @@
       tr.append(nearestCell);
       const actions = doc.createElement('td');
       actions.append(button('Подробности', () => { detailsIndex = index; renderDetails(); }), button('Изменить', () => openRecord(record, index)), button('Копировать', () => openRecord(copyRecord(record), null)), button('Удалить', () => {
-        if (!root.confirm('Удалить субсидию «' + record.name + '»?')) return;
+        if (!root.confirm('Удалить субсидию «' + record.name + '»?' + (!recordForm.hidden ? '\nНесохранённые изменения открытой формы будут потеряны.' : ''))) return;
         if (writeState({...state, records: state.records.filter((_, i) => i !== index)})) { detailsIndex = null; recordForm.hidden = true; renderDetails(); recordMessage.textContent = 'Запись удалена.'; }
       }));
       tr.append(actions); tbody.append(tr);
@@ -491,6 +498,7 @@
     } catch (error) { preview.textContent = 'Для расчёта: ' + error.message; }
   }
   function openRecord(record, index) {
+    if (!recordForm.hidden && !root.confirm('Открыть другую запись? Несохранённые изменения текущей формы будут потеряны.')) return false;
     recordIndex = index; original = record || null;
     field('form-title').textContent = index === null ? 'Новая субсидия' : 'Изменение субсидии';
     field('record-name').value = record ? record.name : '';
@@ -500,6 +508,7 @@
     deadlineList.replaceChildren();
     (record ? record.deadlines : [{}]).forEach(deadline => deadlineList.append(deadlineElement(deadline)));
     recordForm.hidden = false; renderDetails(); recordMessage.textContent = ''; updatePreview(); field('record-name').focus();
+    return true;
   }
   field('new-record').addEventListener('click', () => openRecord(null, null));
   docxInput.addEventListener('change', async event => {
@@ -535,7 +544,6 @@
     } finally { if (request === documentRequest) event.target.value = ''; }
   });
   docxApply.addEventListener('click', () => {
-    if (!recordForm.hidden && !root.confirm('Открыть новую запись? Несохранённые изменения текущей формы будут потеряны.')) return;
     const record = {name: '', reportForm: '', documents: '', law: '', deadlines: []};
     proposals.filter(proposal => proposal.selected.checked).forEach(({item, value, date}) => {
       const text = value.value.trim();
@@ -544,8 +552,7 @@
       else record[item.kind] = text;
     });
     if (!record.deadlines.length) record.deadlines.push({});
-    openRecord(record, null);
-    docxMessage.textContent = 'Проверьте и дополните новую запись, затем сохраните её самостоятельно.';
+    if (openRecord(record, null)) docxMessage.textContent = 'Проверьте и дополните новую запись, затем сохраните её самостоятельно.';
   });
   field('rollover').addEventListener('click', () => {
     const previous = sourceYear();
@@ -571,7 +578,7 @@
     if (!file) return;
     try {
       const next = validateBackup(JSON.parse(await file.text()));
-      if (!root.confirm('Восстановление заменит все текущие данные, включая записи и календарь. Продолжить?')) { backupMessage.textContent = 'Восстановление отменено.'; return; }
+      if (!root.confirm('Восстановление заменит все текущие данные, включая записи и календарь.' + (!recordForm.hidden ? '\nНесохранённые изменения открытой формы будут потеряны.' : '') + ' Продолжить?')) { backupMessage.textContent = 'Восстановление отменено.'; return; }
       if (writeState(next)) {
         recordForm.hidden = true; detailsIndex = null; editing = null; form.reset();
         render(); renderRecords(); backupMessage.textContent = 'Данные восстановлены.';

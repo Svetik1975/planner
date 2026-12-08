@@ -26,7 +26,7 @@ function page(data = {}) {
     click() { this.fire('click'); }
     remove() { this.parent.children = this.parent.children.filter(x => x !== this); }
     reset() {}
-    focus() {}
+    focus() { window.document.activeElement = this; }
   }
   const ids = ['exception-form', 'exception-date', 'exception-type', 'exceptions', 'message', 'cancel-edit', 'record-form', 'year', 'records', 'deadline-list', 'record-message', 'preview', 'form-title', 'record-name', 'record-form-name', 'record-documents', 'record-law', 'new-record', 'add-deadline', 'cancel-record', 'details', 'search', 'upcoming', 'rollover-panel', 'rollover-description', 'rollover', 'backup-save', 'backup-file', 'backup-message', 'docx-file', 'docx-message', 'docx-proposals', 'docx-apply'];
   const e = Object.fromEntries(ids.map(id => [id, new Element()]));
@@ -241,6 +241,44 @@ test('Подробности, все отметки, поиск и сохран�
   checkbox = reloaded.e.details.children[4].children[2].children[0]; checkbox.checked = true; checkbox.fire('change');
   assert.equal(checkbox.checked, false);
   assert.equal(JSON.parse(data[KEY]).records[0].deadlines[0].completed[0], false);
+});
+test('Несохранённая форма не заменяется и не закрывается при отказе', async () => {
+  const app = page(); const {e, data, window} = app;
+  const year = new Date().getFullYear();
+  e['new-record'].fire('click'); entry(app, 'Сохранённая', `${year}-06-01`); e['record-form'].fire('submit');
+  const saved = data[KEY];
+  e['new-record'].fire('click'); entry(app, 'Несохранённая', `${year}-06-02`);
+  window.answer = false;
+  e['new-record'].fire('click');
+  assert.equal(e['record-name'].value, 'Несохранённая');
+  e.records.children[0].children[4].children[1].fire('click');
+  assert.equal(e['record-name'].value, 'Несохранённая');
+  e.records.children[0].children[4].children[2].fire('click');
+  assert.equal(e['record-name'].value, 'Несохранённая');
+  e.records.children[0].children[4].children[3].fire('click');
+  assert.equal(e['record-name'].value, 'Несохранённая');
+  assert.equal(e['record-form'].hidden, false);
+  assert.equal(data[KEY], saved);
+  e['backup-file'].files = [{text: async () => JSON.stringify({version: 1, data: {exceptions: {}, records: []}})}];
+  await e['backup-file'].fire('change');
+  assert.equal(e['record-name'].value, 'Несохранённая');
+  assert.equal(data[KEY], saved);
+  window.answer = true;
+  e.records.children[0].children[4].children[1].fire('click');
+  assert.equal(e['record-name'].value, 'Сохранённая');
+});
+test('После изменения отметки фокус возвращается на ту же отметку', () => {
+  const year = new Date().getFullYear();
+  const record = prepareRecord({name: 'Проверочная', deadlines: [{name: 'Отчёт', rules: Array.from({length: 4}, () => ({type: 'fixed', date: `${year}-06-01`}))}]}, {}, year);
+  const {e, window} = page({[KEY]: JSON.stringify({exceptions: {}, records: [record]})});
+  e.records.children[0].children[4].children[0].fire('click');
+  const old = e.details.children[4].children[3].children[0];
+  old.focus(); old.checked = true; old.fire('change');
+  const current = e.details.children[4].children[3].children[0];
+  assert.notEqual(current, old);
+  assert.equal(window.document.activeElement, current);
+  current.checked = false; current.fire('change');
+  assert.equal(window.document.activeElement, e.details.children[4].children[3].children[0]);
 });
 test('Полный сценарий: запись, календарь, отметка, копия и восстановление', async () => {
   const app = page(); const {e, data, window} = app;

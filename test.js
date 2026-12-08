@@ -99,6 +99,14 @@ test('Новый год сохраняет старые записи, перен
   assert.throws(() => rollover(result, 2024, 2025));
   assert.deepEqual(validateBackup({version: 1, data: result}), result);
 });
+test('При переносе года фиксированные даты сохраняют сдвиг относительно года записи', () => {
+  const record = prepareRecord({name: 'Проверочная', deadlines: [
+    {name: 'Текущий год', rules: [fixed('2026-02-10')]},
+    {name: 'Следующий год', rules: [fixed('2027-01-15')]}
+  ]}, {}, 2026);
+  const result = rollover({exceptions: {}, records: [record]}, 2026, 2027);
+  assert.deepEqual(result.records[1].deadlines.map(item => item.rules[0].date), ['2027-02-10', '2028-01-15']);
+});
 test('Резервная копия отклоняет повреждённые или несогласованные данные', () => {
   const year = new Date().getFullYear();
   const record = prepareRecord({name: 'Пример', deadlines: [{name: 'Срок', rules: [fixed(`${year}-01-01`)]}]}, {}, year);
