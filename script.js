@@ -170,7 +170,96 @@
     }
     return data;
   }
-  const api = {parse, calculate, chain, updateCalendar, prepareRecord, copyRecord, eventsFor, pendingEvents, nearest, matches, rollover, validateBackup, KEY};
+  async function readDocx(buffer) {
+    const bytes = new Uint8Array(buffer);
+    if (bytes.length > 20 * 1024 * 1024 || bytes.length < 22) throw new Error('Файл слишком велик или не является документом DOCX');
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    let end = -1;
+    for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 65557); i--) {
+      if (view.getUint32(i, true) === 0x06054b50 && i + 22 + view.getUint16(i + 20, true) === bytes.length) { end = i; break; }
+    }
+    if (end < 0 || view.getUint16(end + 4, true) || view.getUint16(end + 6, true)) throw new Error('Не удалось прочитать архив DOCX');
+    const count = view.getUint16(end + 10, true), start = view.getUint32(end + 16, true), directorySize = view.getUint32(end + 12, true);
+    if (count === 65535 || start + directorySize > end) throw new Error('Неподдерживаемый архив DOCX');
+    let pos = start, found = null;
+    for (let i = 0; i < count; i++) {
+      if (pos + 46 > end || view.getUint32(pos, true) !== 0x02014b50) throw new Error('Повреждённый архив DOCX');
+      const nameLength = view.getUint16(pos + 28, true), extra = view.getUint16(pos + 30, true), comment = view.getUint16(pos + 32, true);
+      if (pos + 46 + nameLength + extra + comment > end) throw new Error('Повреждённый архив DOCX');
+      const name = new TextDecoder().decode(bytes.subarray(pos + 46, pos + 46 + nameLength));
+      if (name === 'word/document.xml') {
+        if (found) throw new Error('В документе несколько основных частей');
+        found = {flags: view.getUint16(pos + 8, true), method: view.getUint16(pos + 10, true), crc: view.getUint32(pos + 16, true), compressed: view.getUint32(pos + 20, true), size: view.getUint32(pos + 24, true), offset: view.getUint32(pos + 42, true)};
+      }
+      pos += 46 + nameLength + extra + comment;
+    }
+    if (!found || found.flags & 1 || ![0, 8].includes(found.method) || found.size > 10 * 1024 * 1024) throw new Error('Документ защищён или имеет неподдерживаемый формат');
+    const offset = found.offset;
+    if (offset + 30 > start || view.getUint32(offset, true) !== 0x04034b50) throw new Error('Повреждённый документ DOCX');
+    const dataStart = offset + 30 + view.getUint16(offset + 26, true) + view.getUint16(offset + 28, true);
+    if (dataStart + found.compressed > start) throw new Error('Повреждённый документ DOCX');
+    let xmlBytes = bytes.slice(dataStart, dataStart + found.compressed);
+    if (found.method === 8) {
+      let reader;
+      try { reader = new Blob([xmlBytes]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader(); }
+      catch (_) { throw new Error('Этот браузер не поддерживает чтение DOCX; обновите браузер'); }
+      const chunks = []; let length = 0;
+      try {
+        while (true) {
+          const chunk = await reader.read(); if (chunk.done) break;
+          length += chunk.value.length;
+          if (length > 10 * 1024 * 1024 || length > found.size) { await reader.cancel(); throw new Error('Слишком большой документ'); }
+          chunks.push(chunk.value);
+        }
+      } catch (_) { throw new Error('Не удалось распаковать DOCX'); }
+      xmlBytes = new Uint8Array(length); let at = 0;
+      for (const chunk of chunks) { xmlBytes.set(chunk, at); at += chunk.length; }
+    }
+    if (xmlBytes.length !== found.size) throw new Error('Повреждённый документ DOCX');
+    let crc = 0xffffffff;
+    for (const byte of xmlBytes) { crc ^= byte; for (let i = 0; i < 8; i++) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1)); }
+    if (((crc ^ 0xffffffff) >>> 0) !== found.crc) throw new Error('Повреждённый документ DOCX');
+    return new TextDecoder('utf-8', {fatal: true}).decode(xmlBytes);
+  }
+  function docxParagraphs(xml, Parser = globalThis.DOMParser) {
+    if (!Parser || /<!DOCTYPE/i.test(xml)) throw new Error('Не удалось прочитать текст документа');
+    const document = new Parser().parseFromString(xml, 'application/xml');
+    if (document.querySelector('parsererror') || document.documentElement.localName !== 'document') throw new Error('Повреждённое содержимое документа');
+    const ns = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+    const paragraphs = Array.from(document.getElementsByTagNameNS(ns, 'p')).map(paragraph => {
+      function collect(node) {
+        if (node.nodeType !== 1) return '';
+        if (node.namespaceURI === ns && node.localName === 't') return node.textContent;
+        if (node.namespaceURI === ns && ['tab', 'br', 'cr'].includes(node.localName)) return ' ';
+        if (node.namespaceURI === ns && ['del', 'moveFrom'].includes(node.localName)) return '';
+        return Array.from(node.childNodes).map(collect).join('');
+      }
+      return collect(paragraph).replace(/\s+/g, ' ').trim();
+    }).filter(Boolean);
+    if (!paragraphs.length) throw new Error('В документе не найден текст. Изображения и сканы не распознаются.');
+    return paragraphs;
+  }
+  function findDocxSuggestions(paragraphs) {
+    const suggestions = [];
+    const add = (kind, value, source, date) => { if (!suggestions.some(item => item.kind === kind && item.value === value && item.date === date)) suggestions.push({kind, value, source, date}); };
+    for (const source of paragraphs) {
+      let match = source.match(/наименование\s+субсидии\s*[:—–-]\s*(.+)/i);
+      if (match && !suggestions.some(item => item.kind === 'name')) add('name', match[1].trim(), source);
+      match = source.match(/форма\s+отч[её]та\s*[:—–-]\s*(.+)/i);
+      if (match && !suggestions.some(item => item.kind === 'reportForm')) add('reportForm', match[1].trim(), source);
+      if (/перечень\s+(?:необходимых\s+)?документов/i.test(source)) add('documents', source, source);
+      if (/(?:постановление|приказ|закон)\s+(?:от\s+)?\d{1,2}[.\/]\d{1,2}[.\/]\d{4}[^.!?]{0,100}№/i.test(source)) add('law', source, source);
+      if (/представ(?:ить|ляет|ление|ляются|ляется)[^.!?]{0,250}отч[её]т/i.test(source)) {
+        const dates = [...source.matchAll(/(?:не\s+позднее|до)\s+(\d{1,2})[.\/](\d{1,2})[.\/](\d{4})/gi)];
+        if (dates.length === 1) {
+          const date = `${dates[0][3]}-${dates[0][2].padStart(2, '0')}-${dates[0][1].padStart(2, '0')}`;
+          try { parse(date); add('deadline', 'Отчёт', source, date); } catch (_) { /* Дата не подходит: оставляем на проверку. */ }
+        }
+      }
+    }
+    return suggestions.slice(0, 30);
+  }
+  const api = {parse, calculate, chain, updateCalendar, prepareRecord, copyRecord, eventsFor, pendingEvents, nearest, matches, rollover, validateBackup, readDocx, docxParagraphs, findDocxSuggestions, KEY};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (!root.document) return;
   const doc = root.document;
@@ -241,10 +330,16 @@
   const upcoming = doc.getElementById('upcoming');
   const rolloverPanel = doc.getElementById('rollover-panel');
   const backupMessage = doc.getElementById('backup-message');
+  const docxInput = doc.getElementById('docx-file');
+  const docxMessage = doc.getElementById('docx-message');
+  const docxProposals = doc.getElementById('docx-proposals');
+  const docxApply = doc.getElementById('docx-apply');
   const field = id => doc.getElementById(id);
   let recordIndex = null;
   let original = null;
   let detailsIndex = null;
+  let proposals = [];
+  let documentRequest = 0;
   function button(text, action) {
     const el = doc.createElement('button'); el.type = 'button'; el.textContent = text; el.addEventListener('click', action); return el;
   }
@@ -407,6 +502,51 @@
     recordForm.hidden = false; renderDetails(); recordMessage.textContent = ''; updatePreview(); field('record-name').focus();
   }
   field('new-record').addEventListener('click', () => openRecord(null, null));
+  docxInput.addEventListener('change', async event => {
+    const file = event.target.files && event.target.files[0];
+    const request = ++documentRequest;
+    proposals = []; docxProposals.replaceChildren(); docxApply.hidden = true;
+    if (!file) { docxMessage.textContent = ''; return; }
+    try {
+      if (!/\.docx$/i.test(file.name) || file.size > 20 * 1024 * 1024) throw new Error('Выберите файл .docx размером не более 20 МБ');
+      docxMessage.textContent = 'Читаем документ…';
+      const xml = await readDocx(await file.arrayBuffer());
+      const suggestions = findDocxSuggestions(docxParagraphs(xml, root.DOMParser));
+      if (request !== documentRequest) return;
+      if (!suggestions.length) { docxMessage.textContent = 'Подходящие формулировки не найдены. Заполните запись вручную, сверяясь с документом.'; return; }
+      const labels = {name: 'Наименование субсидии', reportForm: 'Форма отчёта', documents: 'Документы', law: 'Реквизиты НПА', deadline: 'Срок представления'};
+      suggestions.forEach(item => {
+        const group = doc.createElement('fieldset');
+        const legend = doc.createElement('legend'); legend.textContent = labels[item.kind]; group.append(legend);
+        const selectLabel = doc.createElement('label'); const selected = doc.createElement('input'); selected.type = 'checkbox'; selected.checked = true;
+        const selectText = doc.createElement('span'); selectText.textContent = 'Перенести это предложение'; selectLabel.append(selected, selectText); group.append(selectLabel);
+        const valueLabel = doc.createElement('label'); valueLabel.textContent = item.kind === 'deadline' ? 'Название срока' : 'Предлагаемое значение';
+        const value = doc.createElement(item.kind === 'documents' || item.kind === 'law' ? 'textarea' : 'input'); value.value = item.value; valueLabel.append(value); group.append(valueLabel);
+        let date = null;
+        if (item.kind === 'deadline') { const dateLabel = doc.createElement('label'); dateLabel.textContent = 'Дата срока'; date = doc.createElement('input'); date.type = 'date'; date.value = item.date; dateLabel.append(date); group.append(dateLabel); }
+        const sourceLabel = doc.createElement('p'); sourceLabel.textContent = 'Фрагмент документа:'; group.append(sourceLabel);
+        const quote = doc.createElement('blockquote'); quote.textContent = item.source; group.append(quote);
+        docxProposals.append(group); proposals.push({item, selected, value, date});
+      });
+      docxApply.hidden = false;
+      docxMessage.textContent = 'Проверьте каждое предложение по приведённому фрагменту. Не найденные и неоднозначные сведения заполните вручную.';
+    } catch (error) {
+      if (request === documentRequest) docxMessage.textContent = error.message || 'Не удалось прочитать документ';
+    } finally { if (request === documentRequest) event.target.value = ''; }
+  });
+  docxApply.addEventListener('click', () => {
+    if (!recordForm.hidden && !root.confirm('Открыть новую запись? Несохранённые изменения текущей формы будут потеряны.')) return;
+    const record = {name: '', reportForm: '', documents: '', law: '', deadlines: []};
+    proposals.filter(proposal => proposal.selected.checked).forEach(({item, value, date}) => {
+      const text = value.value.trim();
+      if (item.kind === 'deadline') record.deadlines.push({name: text, rules: [{type: 'fixed', date: date.value}]});
+      else if (item.kind === 'documents' || item.kind === 'law') record[item.kind] += (record[item.kind] ? '\n' : '') + text;
+      else record[item.kind] = text;
+    });
+    if (!record.deadlines.length) record.deadlines.push({});
+    openRecord(record, null);
+    docxMessage.textContent = 'Проверьте и дополните новую запись, затем сохраните её самостоятельно.';
+  });
   field('rollover').addEventListener('click', () => {
     const previous = sourceYear();
     if (!previous || !root.confirm(`Создать записи ${year} года из записей ${previous} года? Прежние данные сохранятся, отметки в новых записях сбросятся.`)) return;

@@ -29,6 +29,14 @@
     </section>
     <section aria-labelledby="records-title">
       <h2 id="records-title">Субсидии — <span id="year"></span> год</h2>
+      <div class="docx-panel">
+        <h3>Заполнить по документу НПА</h3>
+        <p>Выберите файл Word .docx. Документ обрабатывается на этом устройстве. Сверьте предложения с НПА: программа ищет только некоторые формулировки и не распознаёт текст на изображениях.</p>
+        <label>Документ НПА (.docx) <input id="docx-file" type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"></label>
+        <p id="docx-message" role="status" aria-live="polite"></p>
+        <div id="docx-proposals"></div>
+        <button id="docx-apply" type="button" hidden>Перенести выбранное в новую запись</button>
+      </div>
       <button id="new-record" type="button">Добавить субсидию</button>
       <label class="search-label">Поиск по субсидии, форме и документам <input id="search" type="search"></label>
       <div class="table-wrap"><table><thead><tr><th>Наименование</th><th>Форма отчёта</th><th>Сроков</th><th>Ближайший невыполненный срок</th><th>Действия</th></tr></thead><tbody id="records"></tbody></table></div>

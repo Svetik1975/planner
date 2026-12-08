@@ -3,7 +3,8 @@ const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
-const {KEY, prepareRecord} = require('./script');
+const {KEY, prepareRecord, readDocx, docxParagraphs, findDocxSuggestions} = require('./script');
+const zlib = require('node:zlib');
 
 function page(data = {}) {
   class Element {
@@ -27,14 +28,79 @@ function page(data = {}) {
     reset() {}
     focus() {}
   }
-  const ids = ['exception-form', 'exception-date', 'exception-type', 'exceptions', 'message', 'cancel-edit', 'record-form', 'year', 'records', 'deadline-list', 'record-message', 'preview', 'form-title', 'record-name', 'record-form-name', 'record-documents', 'record-law', 'new-record', 'add-deadline', 'cancel-record', 'details', 'search', 'upcoming', 'rollover-panel', 'rollover-description', 'rollover', 'backup-save', 'backup-file', 'backup-message'];
+  const ids = ['exception-form', 'exception-date', 'exception-type', 'exceptions', 'message', 'cancel-edit', 'record-form', 'year', 'records', 'deadline-list', 'record-message', 'preview', 'form-title', 'record-name', 'record-form-name', 'record-documents', 'record-law', 'new-record', 'add-deadline', 'cancel-record', 'details', 'search', 'upcoming', 'rollover-panel', 'rollover-description', 'rollover', 'backup-save', 'backup-file', 'backup-message', 'docx-file', 'docx-message', 'docx-proposals', 'docx-apply'];
   const e = Object.fromEntries(ids.map(id => [id, new Element()]));
   e['record-form'].hidden = true;
   e['exception-form'].map.button = new Element();
   const window = {document: {getElementById: id => e[id], createElement: () => new Element(), body: new Element()}, localStorage: {getItem: key => data[key] || null, setItem: (key, value) => {data[key] = value;}}, confirm: () => window.answer, Blob, URL: {createObjectURL: blob => {window.download = blob; return 'blob:test';}, revokeObjectURL() {}}, setTimeout: fn => fn()};
-  vm.runInNewContext(fs.readFileSync('script.js', 'utf8'), {window});
+  window.DOMParser = FakeParser;
+  vm.runInNewContext(fs.readFileSync('script.js', 'utf8'), {window, Blob, DecompressionStream, TextDecoder});
   return {e, data, window};
 }
+const ns = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+function node(localName, textContent = '', childNodes = []) { return {nodeType: 1, namespaceURI: ns, localName, textContent, childNodes}; }
+class FakeParser {
+  parseFromString(xml) {
+    const paragraphs = [...xml.matchAll(/<w:p>([\s\S]*?)<\/w:p>/g)].map(match => node('p', '', [...match[1].matchAll(/<w:t>([\s\S]*?)<\/w:t>|<w:tab\/>/g)].map(part => part[0] === '<w:tab/>' ? node('tab') : node('t', part[1]))));
+    return {documentElement: {localName: 'document'}, querySelector: () => null, getElementsByTagNameNS: () => paragraphs};
+  }
+}
+function docxFixture(xml, method = 8) {
+  const input = Buffer.from(xml); const name = Buffer.from('word/document.xml');
+  const compressed = method === 8 ? zlib.deflateRawSync(input) : input;
+  let crc = 0xffffffff;
+  for (const byte of input) { crc ^= byte; for (let i = 0; i < 8; i++) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1)); }
+  crc = (crc ^ 0xffffffff) >>> 0;
+  const local = Buffer.alloc(30); local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt16LE(method, 8); local.writeUInt32LE(crc, 14); local.writeUInt32LE(compressed.length, 18); local.writeUInt32LE(input.length, 22); local.writeUInt16LE(name.length, 26);
+  const central = Buffer.alloc(46); central.writeUInt32LE(0x02014b50, 0); central.writeUInt16LE(20, 4); central.writeUInt16LE(20, 6); central.writeUInt16LE(method, 10); central.writeUInt32LE(crc, 16); central.writeUInt32LE(compressed.length, 20); central.writeUInt32LE(input.length, 24); central.writeUInt16LE(name.length, 28);
+  const end = Buffer.alloc(22); end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(1, 8); end.writeUInt16LE(1, 10); end.writeUInt32LE(central.length + name.length, 12); end.writeUInt32LE(local.length + name.length + compressed.length, 16);
+  return Buffer.concat([local, name, compressed, central, name, end]);
+}
+const sampleXml = `<w:document xmlns:w="${ns}"><w:body><w:p><w:t>Наименование субсидии: Тестовая</w:t><w:tab/><w:t>поддержка</w:t></w:p><w:p><w:t>Форма отчёта: Форма А</w:t></w:p><w:p><w:t>Получатель представляет отчёт не позднее 15.03.2027.</w:t></w:p><w:p><w:t>Перечень документов: заявление и справка.</w:t></w:p></w:body></w:document>`;
+test('DOCX: распаковка, извлечение фрагментов и защита от повреждений', async () => {
+  for (const method of [0, 8]) {
+    const file = docxFixture(sampleXml, method);
+    const xml = await readDocx(file);
+    const paragraphs = docxParagraphs(xml, FakeParser);
+    assert.equal(paragraphs[0], 'Наименование субсидии: Тестовая поддержка');
+    const suggestions = findDocxSuggestions(paragraphs);
+    assert.deepEqual(suggestions.map(x => x.kind), ['name', 'reportForm', 'deadline', 'documents']);
+    assert.equal(suggestions[2].date, '2027-03-15');
+    assert.equal(suggestions[2].source, paragraphs[2]);
+  }
+  assert.equal(findDocxSuggestions(['Получатель представляет отчёт в течение 5 рабочих дней.']).length, 0);
+  assert.equal(findDocxSuggestions(['Получатель представляет отчёт до 30.02.2027.']).length, 0);
+  const damaged = docxFixture(sampleXml, 0); damaged[47] ^= 1;
+  await assert.rejects(readDocx(damaged));
+  await assert.rejects(readDocx(Buffer.from('не документ')));
+  assert.throws(() => docxParagraphs('<!DOCTYPE x><w:document/>', FakeParser));
+  assert.throws(() => docxParagraphs('<w:document/>', FakeParser));
+});
+test('DOCX: выбор, просмотр предложений, перенос и сохранение только по команде', async () => {
+  const {e, data, window} = page();
+  const contents = docxFixture(sampleXml);
+  const input = e['docx-file']; input.files = [{name: 'пример.docx', size: contents.length, arrayBuffer: async () => contents}];
+  await input.fire('change');
+  assert.equal(e['docx-proposals'].children.length, 4);
+  assert.equal(e['docx-apply'].hidden, false);
+  assert.equal(data[KEY], undefined);
+  e['docx-proposals'].children[1].children[1].children[0].checked = false;
+  e['docx-apply'].fire('click');
+  assert.equal(data[KEY], undefined);
+  assert.equal(e['record-name'].value, 'Тестовая поддержка');
+  assert.equal(e['record-form-name'].value, '');
+  assert.equal(e['deadline-list'].children[0].querySelector('.rules').children[0].querySelector('.rule-date').value, '2027-03-15');
+  e['record-name'].value = 'Несохранённая запись'; window.answer = false;
+  e['docx-apply'].fire('click');
+  assert.equal(e['record-name'].value, 'Несохранённая запись');
+  window.answer = true; e['docx-apply'].fire('click');
+  input.files = [{name: 'неверный.doc', size: 100, arrayBuffer: async () => contents}]; await input.fire('change');
+  assert.equal(e['docx-apply'].hidden, true);
+  assert.equal(e['record-name'].value, 'Тестовая поддержка');
+  assert.equal(data[KEY], undefined);
+  e['record-form'].fire('submit');
+  assert.equal(JSON.parse(data[KEY]).records[0].name, 'Тестовая поддержка');
+});
 function entry(page, label, date) {
   const {e} = page;
   e['record-name'].value = label;
